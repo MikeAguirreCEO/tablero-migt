@@ -112,7 +112,17 @@
           return S.decrypt({ name: 'AES-CBC', iv: iv }, ks[0], ct); }); })
       .then(function (pl) { return new Uint8Array(pl); });
   }
+  // La clave de cada persona son 4 grupos de 4: se acepta con mayúsculas, espacios, sin guiones o con guion largo (28-dic-2026)
+  function arregla(clave) {
+    var c = clave.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return c.length === 16 ? c.match(/.{4}/g).join('-') : clave; }
   function abre(clave) {
+    return abreCon(clave).then(null, function (e) {
+      var c = arregla(clave);
+      if (e && e.message === 'CLAVE' && c !== clave) return abreCon(c);
+      throw e; });
+  }
+  function abreCon(clave) {
     var otros = datos.otros || [];
     return S.importKey('raw', new TextEncoder().encode(clave), 'PBKDF2', false, ['deriveBits']).then(function (k) {
       function con(d) {
@@ -140,7 +150,7 @@
       if (e && e.message === 'CLAVE') {
         try { localStorage.removeItem(GUARDA); } catch (x) { /* nada */ }
         pide(silencioso ? 'La clave guardada ya no abre esta versión. Escríbela de nuevo.' : 'Escribe la clave del tablero.');
-        if (!silencioso) msg.textContent = 'Clave incorrecta.';
+        if (!silencioso) msg.textContent = 'Clave incorrecta. Copia y pega sólo la clave, sin otro texto.';
       } else { pide('No pude abrir el tablero (' + (e && e.message || e) + '). Recarga la página.'); }
     });
   }
