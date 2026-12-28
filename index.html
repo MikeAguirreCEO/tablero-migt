@@ -21,7 +21,7 @@
   <h1>Tablero MIGT</h1>
   <p id="estado">Cargando…</p>
   <form id="f" style="display:none">
-    <input type="password" id="k" autocomplete="current-password" placeholder="Clave del tablero" autofocus>
+    <input type="password" id="k" autocomplete="current-password" placeholder="Clave del tablero" aria-label="Clave del tablero" autofocus>
     <label><input type="checkbox" id="rec" checked> Recordar en este equipo</label>
     <button type="submit">Abrir</button>
     <div id="msg"></div>
@@ -100,19 +100,34 @@
   }
 
   var datos = null, S = window.crypto && window.crypto.subtle;
-  function abre(clave) {
-    var enc = new TextEncoder(), hk, ct = b64(datos.ct), iv = b64(datos.iv);
-    return S.importKey('raw', enc.encode(clave), 'PBKDF2', false, ['deriveBits'])
-      .then(function (k) { return S.deriveBits({ name: 'PBKDF2', salt: b64(datos.salt), iterations: datos.it, hash: 'SHA-256' }, k, 512); })
-      .then(function (bits) { var b = new Uint8Array(bits);
-        return Promise.all([S.importKey('raw', b.slice(0, 32), { name: 'AES-CBC' }, false, ['decrypt']),
-                            S.importKey('raw', b.slice(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])]); })
-      .then(function (ks) { hk = ks;
+  // Abre un sobre cifrado con las llaves dadas; si la clave no es la suya, falla con 'CLAVE'.
+  function abreSobre(d, b) {
+    var ct = b64(d.ct), iv = b64(d.iv);
+    return Promise.all([S.importKey('raw', b.slice(0, 32), { name: 'AES-CBC' }, false, ['decrypt']),
+                        S.importKey('raw', b.slice(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])])
+      .then(function (ks) {
         var firmado = new Uint8Array(iv.length + ct.length); firmado.set(iv); firmado.set(ct, iv.length);
-        return S.verify('HMAC', ks[1], b64(datos.mac), firmado); })
-      .then(function (ok) { if (!ok) throw new Error('CLAVE'); return S.decrypt({ name: 'AES-CBC', iv: iv }, hk[0], ct); })
-      .then(function (pl) { return descomprime(new Uint8Array(pl)); })
-      .then(function (u) { return new TextDecoder('utf-8').decode(u); });
+        return S.verify('HMAC', ks[1], b64(d.mac), firmado).then(function (ok) {
+          if (!ok) throw new Error('CLAVE');
+          return S.decrypt({ name: 'AES-CBC', iv: iv }, ks[0], ct); }); })
+      .then(function (pl) { return new Uint8Array(pl); });
+  }
+  function abre(clave) {
+    var otros = datos.otros || [];
+    return S.importKey('raw', new TextEncoder().encode(clave), 'PBKDF2', false, ['deriveBits']).then(function (k) {
+      function con(d) {
+        return S.deriveBits({ name: 'PBKDF2', salt: b64(d.salt), iterations: datos.it, hash: 'SHA-256' }, k, 512)
+          .then(function (bits) { return abreSobre(d, new Uint8Array(bits)); }); }
+      // cada persona tiene su clave (28-dic-2026): su sobre trae la llave de esta versión
+      function otro(i) {
+        if (i >= otros.length) return Promise.reject(new Error('CLAVE'));
+        return con(otros[i]).then(function (llave) { return abreSobre(datos, llave); }, function (e) {
+          if (e && e.message === 'CLAVE') return otro(i + 1);
+          throw e; }); }
+      return con(datos).then(null, function (e) {
+        if (e && e.message === 'CLAVE') return otro(0);
+        throw e; });
+    }).then(descomprime).then(function (u) { return new TextDecoder('utf-8').decode(u); });
   }
   function pinta(html) { document.open(); document.write(html); document.close(); }
   function pide(texto) { est.textContent = texto || 'Escribe la clave del tablero.'; f.style.display = ''; document.getElementById('k').focus(); }
